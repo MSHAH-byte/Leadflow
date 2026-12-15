@@ -18,7 +18,10 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-20b"
 
-    # SQLite Database Configuration
+    # PostgreSQL application database.
+    DATABASE_URL: str = "postgresql+psycopg://leadflow:leadflow@localhost:5432/leadflow"
+
+    # Legacy SQLite source path retained for the one-time importer.
     DATABASE_PATH: str = "data/leadflow.db"
 
     @property

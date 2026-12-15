@@ -1,83 +1,43 @@
-"""
-conftest.py: Shared test fixtures for Phase 3 API tests.
-
-Uses a temporary SQLite database injected via pytest fixtures.
-The real data/leadflow.db is never touched.
-"""
-
 from collections.abc import Generator
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
-from app.db.database import init_db
+from app.db.base import Base
+from app.db.database import get_db_session
 from app.main import app as fastapi_app
-from app.services.lead_service import (
-    create_lead as original_create_lead,
-    get_leads as original_get_leads,
-    get_lead_by_id as original_get_lead_by_id,
-)
 
 
 @pytest.fixture(scope="function")
-def test_db_path(tmp_path: Path) -> Path:
-    """Create and initialize an isolated temporary SQLite database."""
-    db = tmp_path / "test_leadflow.db"
-    init_db(custom_path=db)
-    return db
+def test_session_factory() -> Generator[sessionmaker[Session], None, None]:
+    """Create an isolated in-memory SQLAlchemy database for each test."""
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    try:
+        yield factory
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture(scope="function")
-def api_client(test_db_path: Path) -> Generator[TestClient, None, None]:
-    """
-    Return a TestClient that uses the isolated temporary database.
+def api_client(test_session_factory: sessionmaker[Session]) -> Generator[TestClient, None, None]:
+    """Return a TestClient using an isolated SQLAlchemy session dependency."""
 
-    The routes import lead-service functions directly, so the patches target
-    the references inside app.api.routes.leads.
+    def override_db_session() -> Generator[Session, None, None]:
+        with test_session_factory() as session:
+            yield session
 
-    The application lifespan is also patched so startup initialization uses
-    the temporary database instead of the production database.
-    """
-
-    def patched_create_lead(request, custom_db_path=None):
-        return original_create_lead(
-            request,
-            custom_db_path=test_db_path,
-        )
-
-    def patched_get_leads(custom_db_path=None):
-        return original_get_leads(
-            custom_db_path=test_db_path,
-        )
-
-    def patched_get_lead_by_id(lead_id, custom_db_path=None):
-        return original_get_lead_by_id(
-            lead_id,
-            custom_db_path=test_db_path,
-        )
-
-    def patched_init_db(custom_path=None):
-        return init_db(custom_path=test_db_path)
-
-    with (
-        patch(
-            "app.api.routes.leads.create_lead",
-            side_effect=patched_create_lead,
-        ),
-        patch(
-            "app.api.routes.leads.get_leads",
-            side_effect=patched_get_leads,
-        ),
-        patch(
-            "app.api.routes.leads.get_lead_by_id",
-            side_effect=patched_get_lead_by_id,
-        ),
-        patch(
-            "app.main.init_db",
-            side_effect=patched_init_db,
-        ),
-    ):
+    fastapi_app.dependency_overrides[get_db_session] = override_db_session
+    try:
         with TestClient(fastapi_app) as client:
             yield client
+    finally:
+        fastapi_app.dependency_overrides.pop(get_db_session, None)

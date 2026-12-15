@@ -1,150 +1,70 @@
 from datetime import datetime, timezone
-import json
-from pathlib import Path
-from typing import Optional
 
-from app.db.database import get_connection
+from sqlalchemy.orm import Session
+
+from app.db.models import Lead
+from app.repositories import lead_repository
 from app.schemas.lead import CreateLeadRequest, LeadListItem, LeadResponse
 
 
-def create_lead(
-    lead_in: CreateLeadRequest, custom_db_path: Optional[str | Path] = None
-) -> LeadResponse:
-    """Save reviewed/edited lead record into SQLite."""
-    now_iso = datetime.now(timezone.utc).isoformat()
-    conn = get_connection(custom_db_path)
-    try:
-        with conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO leads (
-                    customer_name,
-                    contact,
-                    inquiry,
-                    project_type,
-                    requirements,
-                    qualification_status,
-                    qualification_score,
-                    qualification_factors,
-                    missing_information,
-                    suggested_questions,
-                    response_draft,
-                    approved,
-                    created_at,
-                    updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    lead_in.customer_name,
-                    lead_in.contact,
-                    lead_in.inquiry,
-                    lead_in.project_type,
-                    json.dumps(lead_in.requirements),
-                    lead_in.qualification_status,
-                    lead_in.qualification_score,
-                    json.dumps(lead_in.qualification_factors),
-                    json.dumps(lead_in.missing_information),
-                    json.dumps(lead_in.suggested_questions),
-                    lead_in.response_draft,
-                    1 if lead_in.approved else 0,
-                    now_iso,
-                    now_iso,
-                ),
-            )
-            lead_id = cursor.lastrowid
-            if lead_id is None:
-                raise RuntimeError("Failed to retrieve inserted lead ID.")
+def _timestamp_for_api(value: datetime) -> str:
+    """Serialize timestamps as UTC ISO strings, as the existing API does."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
 
-        return LeadResponse(
-            id=lead_id,
-            customer_name=lead_in.customer_name,
-            contact=lead_in.contact,
-            inquiry=lead_in.inquiry,
-            project_type=lead_in.project_type,
-            requirements=lead_in.requirements,
-            qualification_status=lead_in.qualification_status,
-            qualification_score=lead_in.qualification_score,
-            qualification_factors=lead_in.qualification_factors,
-            missing_information=lead_in.missing_information,
-            suggested_questions=lead_in.suggested_questions,
-            response_draft=lead_in.response_draft,
-            approved=lead_in.approved,
-            created_at=now_iso,
-            updated_at=now_iso,
+
+def _lead_response(lead: Lead) -> LeadResponse:
+    return LeadResponse(
+        id=lead.id,
+        customer_name=lead.customer_name,
+        contact=lead.contact,
+        inquiry=lead.inquiry,
+        project_type=lead.project_type,
+        requirements=lead.requirements,
+        qualification_status=lead.qualification_status,
+        qualification_score=lead.qualification_score,
+        qualification_factors=lead.qualification_factors,
+        missing_information=lead.missing_information,
+        suggested_questions=lead.suggested_questions,
+        response_draft=lead.response_draft,
+        approved=lead.approved,
+        created_at=_timestamp_for_api(lead.created_at),
+        updated_at=_timestamp_for_api(lead.updated_at),
+    )
+
+
+def create_lead(lead_in: CreateLeadRequest, session: Session) -> LeadResponse:
+    """Save a reviewed lead while preserving the submitted human edits."""
+    now = datetime.now(timezone.utc)
+    lead = Lead(
+        **lead_in.model_dump(),
+        created_at=now,
+        updated_at=now,
+    )
+    with session.begin():
+        lead_repository.add_lead(session, lead)
+    return _lead_response(lead)
+
+
+def get_leads(session: Session) -> list[LeadListItem]:
+    """Retrieve summarized leads ordered newest first."""
+    return [
+        LeadListItem(
+            id=lead.id,
+            customer_name=lead.customer_name,
+            contact=lead.contact,
+            project_type=lead.project_type,
+            qualification_status=lead.qualification_status,
+            qualification_score=lead.qualification_score,
+            approved=lead.approved,
+            created_at=_timestamp_for_api(lead.created_at),
         )
-    finally:
-        conn.close()
+        for lead in lead_repository.list_leads(session)
+    ]
 
 
-def get_leads(custom_db_path: Optional[str | Path] = None) -> list[LeadListItem]:
-    """Retrieve summarized list of saved leads ordered newest first."""
-    conn = get_connection(custom_db_path)
-    try:
-        cursor = conn.execute(
-            """
-            SELECT
-                id,
-                customer_name,
-                contact,
-                project_type,
-                qualification_status,
-                qualification_score,
-                approved,
-                created_at
-            FROM leads
-            ORDER BY id DESC
-            """
-        )
-        rows = cursor.fetchall()
-        return [
-            LeadListItem(
-                id=row["id"],
-                customer_name=row["customer_name"],
-                contact=row["contact"],
-                project_type=row["project_type"],
-                qualification_status=row["qualification_status"],
-                qualification_score=row["qualification_score"],
-                approved=bool(row["approved"]),
-                created_at=row["created_at"],
-            )
-            for row in rows
-        ]
-    finally:
-        conn.close()
-
-
-def get_lead_by_id(
-    lead_id: int, custom_db_path: Optional[str | Path] = None
-) -> Optional[LeadResponse]:
-    """Retrieve full details of a saved lead by ID."""
-    conn = get_connection(custom_db_path)
-    try:
-        cursor = conn.execute(
-            """
-            SELECT * FROM leads WHERE id = ?
-            """,
-            (lead_id,),
-        )
-        row = cursor.fetchone()
-        if row is None:
-            return None
-
-        return LeadResponse(
-            id=row["id"],
-            customer_name=row["customer_name"],
-            contact=row["contact"],
-            inquiry=row["inquiry"],
-            project_type=row["project_type"],
-            requirements=json.loads(row["requirements"]),
-            qualification_status=row["qualification_status"],
-            qualification_score=row["qualification_score"],
-            qualification_factors=json.loads(row["qualification_factors"]),
-            missing_information=json.loads(row["missing_information"]),
-            suggested_questions=json.loads(row["suggested_questions"]),
-            response_draft=row["response_draft"],
-            approved=bool(row["approved"]),
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
-    finally:
-        conn.close()
+def get_lead_by_id(lead_id: int, session: Session) -> LeadResponse | None:
+    """Retrieve a full lead record by its numeric ID."""
+    lead = lead_repository.get_lead(session, lead_id)
+    return _lead_response(lead) if lead is not None else None

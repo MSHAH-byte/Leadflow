@@ -4,14 +4,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.api import api_router
 from app.core.config import settings
-from app.db.database import init_db
+from app.db.database import engine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Initialize database on startup."""
-    init_db()
-    yield
+    """Manage the database connection pool without creating schema at startup."""
+    try:
+        yield
+    finally:
+        engine.dispose()
 
 
 def create_application() -> FastAPI:

@@ -26,7 +26,7 @@ class AnalyzeLeadResponse(BaseModel):
 
 
 class CreateLeadRequest(BaseModel):
-    """Payload to save a reviewed or human-edited lead into SQLite."""
+    """Payload to save a reviewed or human-edited lead."""
 
     customer_name: str = Field(..., min_length=1)
     contact: Optional[str] = Field(default=None)

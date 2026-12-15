@@ -1,5 +1,7 @@
 import logging
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from app.db.database import get_db_session
 from app.schemas.lead import (
     AnalyzeLeadRequest,
     AnalyzeLeadResponse,
@@ -36,11 +38,14 @@ def analyze_lead(request: AnalyzeLeadRequest) -> AnalyzeLeadResponse:
     response_model=LeadResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Save Lead",
-    description="Persist a reviewed (and optionally edited) lead analysis to SQLite. No LLM calls are made.",
+    description="Persist a reviewed (and optionally edited) lead analysis. No LLM calls are made.",
 )
-def save_lead(request: CreateLeadRequest) -> LeadResponse:
+def save_lead(
+    request: CreateLeadRequest,
+    session: Session = Depends(get_db_session),
+) -> LeadResponse:
     try:
-        return create_lead(request)
+        return create_lead(request, session)
     except Exception as exc:
         logger.exception("Failed to save lead: %s", exc)
         raise HTTPException(
@@ -56,9 +61,9 @@ def save_lead(request: CreateLeadRequest) -> LeadResponse:
     summary="List Leads",
     description="Return saved leads as compact list items, newest first.",
 )
-def list_leads() -> list[LeadListItem]:
+def list_leads(session: Session = Depends(get_db_session)) -> list[LeadListItem]:
     try:
-        return get_leads()
+        return get_leads(session)
     except Exception as exc:
         logger.exception("Failed to retrieve leads: %s", exc)
         raise HTTPException(
@@ -74,8 +79,11 @@ def list_leads() -> list[LeadListItem]:
     summary="Get Lead",
     description="Return the full details of a single saved lead.",
 )
-def get_lead(lead_id: int) -> LeadResponse:
-    lead = get_lead_by_id(lead_id)
+def get_lead(
+    lead_id: int,
+    session: Session = Depends(get_db_session),
+) -> LeadResponse:
+    lead = get_lead_by_id(lead_id, session)
     if lead is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

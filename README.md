@@ -15,7 +15,7 @@ It helps users capture leads, analyze and qualify them using an LLM-powered work
 * Review and edit AI analysis before saving
 * Lead history and individual lead details
 * REST API built with FastAPI
-* SQLite persistence
+* PostgreSQL persistence with Alembic migrations
 * Next.js dashboard with TypeScript and React
 * Automated tests for core backend functionality
 
@@ -40,7 +40,7 @@ It helps users capture leads, analyze and qualify them using an LLM-powered work
           │                         │
           └──────────────┬──────────┘
                          │
-                      SQLite
+                   PostgreSQL
 ```
 
 ### Backend
@@ -100,7 +100,8 @@ backend/app/graph/
 * Groq
 * Pydantic
 * SQLAlchemy
-* SQLite
+* PostgreSQL
+* Alembic
 * Pytest
 
 ### Frontend
@@ -156,6 +157,21 @@ backend/.env
 ```
 
 Use `backend/.env.example` as the template and add your Groq API key.
+
+Start the local PostgreSQL database and apply the schema:
+
+```bash
+docker compose up -d postgres
+alembic upgrade head
+```
+
+To import the existing SQLite leads once, with PostgreSQL still empty, run:
+
+```bash
+python -m scripts.import_sqlite_to_postgres
+```
+
+The importer opens `backend/data/leadflow.db` read-only and verifies imported IDs and values before committing. Keep the SQLite file as the rollback copy.
 
 Start the backend:
 
